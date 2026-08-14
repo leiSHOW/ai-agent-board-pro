@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import path from 'path';
-import type { Task } from '../types.js';
+import { v4 as uuid } from 'uuid';
+import type { Task, AgentEvent } from '../types.js';
 import { isValidAgentType, VALID_AGENT_TYPES } from '@ai-agent-board/shared/constants.js';
 import type { TaskRepository } from '../repositories/types.js';
 import type { TaskGroupRepository } from '../repositories/group-types.js';
@@ -177,6 +178,27 @@ export function createAgentRouter(
     }
     const stopped = await agentManager.stopAgent(task.id);
     if (!stopped) {
+      // Control bridge: for mirror tasks (driven by an external operator that
+      // reports events via /mirror-event), a stop request is recorded as an
+      // event the operator polls, instead of a 409.
+      const events = await repo.getEventsByTaskId(task.id);
+      const isMirror = events.some((e) => e.metadata?.kind === 'mirror');
+      if (isMirror) {
+        const stopEvent: AgentEvent = {
+          id: uuid(),
+          taskId: task.id,
+          type: 'error',
+          content: '用户请求停止（镜像模式）。外部执行者应尽快停止当前工作。',
+          timestamp: Date.now(),
+          metadata: { kind: 'mirror-stop' },
+        };
+        await repo.insertEvent(stopEvent);
+        broadcast({ type: 'agent_event', payload: stopEvent });
+        const updated = await repo.update(task.id, { agentStatus: 'failed' });
+        if (updated) broadcastTaskUpdate(updated);
+        res.json(updated ?? task);
+        return;
+      }
       res.status(409).json({ error: 'no running agent for this task' });
       return;
     }
@@ -205,6 +227,24 @@ export function createAgentRouter(
     }
 
     if (!agentManager.isRunning(task.id)) {
+      // Control bridge: for mirror tasks, persist the user message as an event
+      // the external operator polls.
+      const events = await repo.getEventsByTaskId(task.id);
+      const isMirror = events.some((e) => e.metadata?.kind === 'mirror');
+      if (isMirror) {
+        const msgEvent: AgentEvent = {
+          id: uuid(),
+          taskId: task.id,
+          type: 'command',
+          content: `Follow-up message sent: ${message}`,
+          timestamp: Date.now(),
+          metadata: { kind: 'mirror-user-message' },
+        };
+        await repo.insertEvent(msgEvent);
+        broadcast({ type: 'agent_follow_up', payload: { taskId: task.id, message } });
+        res.json({ success: true });
+        return;
+      }
       res.status(409).json({ error: 'no running agent for this task' });
       return;
     }

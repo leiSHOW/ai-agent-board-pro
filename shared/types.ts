@@ -152,6 +152,7 @@ export interface AgentEvent {
   content: string;
   timestamp: number;
   metadata?: {
+    kind?: string;
     file?: string;
     fileEventType?: string;
     language?: string;

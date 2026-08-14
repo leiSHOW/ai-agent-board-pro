@@ -2,7 +2,8 @@ import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import { createServer } from 'http';
-import { createWSS } from './websocket.js';
+import { Agent, setGlobalDispatcher } from 'undici';
+import { createWSS, broadcast } from './websocket.js';
 import { initDatabase, initPostgresDatabase, isPostgresUrl } from './db.js';
 import { loadConfig } from './config.js';
 import { SqliteTaskRepository } from './repositories/sqlite.js';
@@ -24,6 +25,12 @@ import type { TaskGroupRepository } from './repositories/group-types.js';
 import type { ProjectRepository } from './repositories/project-types.js';
 import { startAgentForTask } from './routes/helpers.js';
 import { isLoopbackAddress } from './network-policy.js';
+
+// Disable undici's default 300s idle body/headers timeouts. Long agent runs
+// keep HTTP streams open with long silent phases (model reasoning); the
+// default 300s "Body Timeout Error" kills them. Provider-level timeouts
+// (e.g. opencode provider timeout) still apply upstream.
+setGlobalDispatcher(new Agent({ bodyTimeout: 0, headersTimeout: 0 }));
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '8080', 10);
@@ -105,6 +112,36 @@ const agentManager = new AgentManager();
   // Health check (no auth required)
   app.get('/api/health', (_req, res) => {
     res.json({ status: 'ok', timestamp: Date.now() });
+  });
+
+  // Mirror endpoint — an external operator (e.g. an interactive assistant)
+  // reports progress into a task's event stream, shown live on the board.
+  const MIRROR_EVENT_TYPES = new Set(['thinking', 'tool_call', 'file_read', 'file_write', 'file_edit', 'command', 'command_output', 'output', 'test_result', 'error', 'complete']);
+  app.post('/api/tasks/:id/mirror-event', async (req, res) => {
+    try {
+      const task = await taskRepo.getById(String(req.params.id));
+      if (!task) { res.status(404).json({ error: 'task not found' }); return; }
+      const { type, content, metadata } = req.body ?? {};
+      if (typeof type !== 'string' || !MIRROR_EVENT_TYPES.has(type)) {
+        res.status(400).json({ error: 'invalid event type' }); return;
+      }
+      if (typeof content !== 'string' || !content.trim()) {
+        res.status(400).json({ error: 'content must be a non-empty string' }); return;
+      }
+      const event: AgentEvent = {
+        id: crypto.randomUUID(),
+        taskId: task.id,
+        type: type as AgentEvent['type'],
+        content,
+        timestamp: Date.now(),
+        metadata: { kind: 'mirror', ...(metadata && typeof metadata === 'object' ? metadata : {}) },
+      };
+      await taskRepo.insertEvent(event);
+      broadcast({ type: 'agent_event', payload: event });
+      res.json(event);
+    } catch {
+      res.status(500).json({ error: 'failed to record event' });
+    }
   });
 
   // Global error handler — catches errors forwarded by asyncHandler wrappers

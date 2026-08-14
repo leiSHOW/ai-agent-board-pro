@@ -16,6 +16,13 @@
 
 # AI Agent Board
 
+> **本项目（ai-agent-board-pro）fork 自 [DanWahlin/ai-agent-board](https://github.com/DanWahlin/ai-agent-board)（MIT License），
+> 保留原作者完整版权声明（见 LICENSE）。在原作者基础上进行了本地化改造：**
+> - 端口环境变量化（VITE_PORT）与 WSL2 + systemd 部署支持
+> - 修复 3 处上游 bug：failed 任务无法重试（run already claimed）、worktree 失败后会话泄漏、Node 24 undici 300 秒空闲超时导致长任务断连（fetch failed）
+> - 新增"镜像控制桥"：外部执行者（如交互式 AI 助手）可通过 `/api/tasks/:id/mirror-event` 上报进度，用户可在看板界面停止/追问
+> - 附《QUICKSTART.md》快速上手与运维脚本（start-agentboard.sh / board-mirror.sh）
+
 A drag-and-drop Kanban board that delegates coding tasks to AI agents — GitHub Copilot, Claude Code, OpenAI Codex, OpenCode, Hermes, or OpenClaw. Drop a task into "In Progress," pick an agent, and it will plan, execute, and complete the work, streaming live progress back to the board.
 
 ![AI Agent Board in action](images/agent-board-in-action.gif)

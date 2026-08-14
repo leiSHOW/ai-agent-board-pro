@@ -28,7 +28,7 @@ export default defineConfig(({ mode }) => {
     },
     server: {
       host: env.HOST || '127.0.0.1',
-      port: 8081,
+      port: Number(env.VITE_PORT || 8081),
       allowedHosts,
       proxy: {
         '/api': apiTarget,

@@ -562,6 +562,7 @@ export class AgentManager {
           });
         }
       } catch (err: unknown) {
+        this.sessions.delete(task.id);
         this.emitEvent(task.id, {
           id: uuid(), taskId: task.id, type: 'error',
           content: `Worktree setup failed: ${errorMessage(err)}`,
