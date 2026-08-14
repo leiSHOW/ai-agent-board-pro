@@ -2,6 +2,7 @@ import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import { createServer } from 'http';
+import { Agent, setGlobalDispatcher } from 'undici';
 import { createWSS } from './websocket.js';
 import { initDatabase, initPostgresDatabase, isPostgresUrl } from './db.js';
 import { loadConfig } from './config.js';
@@ -24,6 +25,12 @@ import type { TaskGroupRepository } from './repositories/group-types.js';
 import type { ProjectRepository } from './repositories/project-types.js';
 import { startAgentForTask } from './routes/helpers.js';
 import { isLoopbackAddress } from './network-policy.js';
+
+// Disable undici's default 300s idle body/headers timeouts. Long agent runs
+// keep HTTP streams (e.g. opencode session prompts/SSE) open with long silent
+// phases; the default 300s "Body Timeout Error" kills them and surfaces as
+// "fetch failed". Provider-level timeouts still apply upstream.
+setGlobalDispatcher(new Agent({ bodyTimeout: 0, headersTimeout: 0 }));
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '8080', 10);
